@@ -12,15 +12,19 @@ It works for **any profession** — developer, designer, virtual assistant, writ
 resume.md
    │
    ▼
-1. Build search config   Claude extracts target roles, key skills, and
-   │                     search queries from your resume
+0. Find roles            Claude extracts target roles + key skills. The
+   │                     dashboard lets you pick which roles to search and
+   │                     set preferences (employment type, pay, location).
+   ▼
+1. Build search config   Claude turns the selected roles/skills/preferences
+   │                     into search queries
    ▼
 2. Discover & scrape     Firecrawl runs the queries, then scrapes each
    │                     result page and extracts individual postings
    ▼
 3. Analyze & score       Claude scores every posting 0–100 against your
-   │                     profile (stack match, seniority, remote signals,
-   │                     freshness, red flags) and gives a verdict
+   │                     profile and preferences (stack match, seniority,
+   │                     remote signals, freshness, red flags) and gives a verdict
    ▼
 4. Cover letters         For each "apply" verdict, Claude drafts a short
    │                     cover letter using a suggested angle per job
@@ -28,12 +32,21 @@ resume.md
 output/jobs.json + output/cover_letters/*.md
 ```
 
-A FastAPI server (`server.py`) exposes the pipeline and results, and `ui/index.html` is a single-file dashboard with live progress (Server-Sent Events), score/verdict filtering, applied/skipped tracking, and a cover-letter viewer.
+A FastAPI server (`server.py`) exposes the pipeline and results, and `ui/index.html` is a single-file dashboard with a step-based flow, live progress (Server-Sent Events), score/verdict filtering, applied/skipped tracking, and a cover-letter viewer.
+
+## Dashboard
+
+The dashboard walks through three steps instead of stacking everything on one page:
+
+1. **Find Roles** — reads your resume and shows the derived target roles as checkboxes (uncheck any you don't want this run), plus preference chips for **employment type** (Full-time/Part-time/Contract/Freelance/Hourly), **pay/currency** (USD/EUR/GBP), and **location** — a "Worldwide Remote" chip or a text field for a specific country, mutually exclusive (checking one clears the other) so preferences never accidentally widen back to "worldwide or that country". A **Local currency** chip only becomes available once you type a country, and its value in the preferences string names that country explicitly (e.g. "Local currency (Egypt)") instead of leaving Claude to guess what "local" means. Preferences are folded into both the search queries and the scoring, so e.g. "Egypt, Part-time or Hourly work, paid in USD" actually steers results instead of defaulting to whatever a generic "remote" query happens to surface. Note: typing a country here searches *for* that country — there's no "exclude" option, so if you don't want a region's results, leave it blank or use "Worldwide Remote" rather than naming the region you're trying to avoid. Selections persist between runs. Hit **Cancel** to back out without running anything.
+2. **Start Search** — runs the pipeline; while it's working there's a small "dodge the red flags" mini-game (🤖 jump over 🚩 with Space or a tap) to pass the time.
+3. **Results** — job list with score/verdict filtering, a **List/Grid** view toggle, a source-site badge per job (e.g. `wellfound.com`), and applied/skipped status tracking.
 
 ## Stack
 
 - **Python + FastAPI** — pipeline orchestration and API
 - **[Firecrawl](https://firecrawl.dev)** — web search and structured scraping (LLM extraction with a JSON schema)
+- **[Exa](https://exa.ai)** *(optional)* — fallback structured extraction for pages Firecrawl can't scrape (e.g. LinkedIn, Reddit)
 - **[Claude Code CLI](https://claude.com/claude-code)** — resume analysis, job scoring, and cover-letter writing via prompt files in `prompts/`
 - **Vanilla JS + Tailwind** — zero-build single-file UI
 
@@ -43,12 +56,14 @@ Requirements: Python 3.10+, the `claude` CLI installed and authenticated, and a 
 
 ```bash
 pip install -r requirements.txt
-cp .env.example .env        # add your FIRECRAWL_API_KEY
+cp .env.example .env        # add your FIRECRAWL_API_KEY (and optionally EXA_API_KEY)
 ```
+
+> On distros with an externally-managed Python (e.g. Arch), use a virtualenv instead: `python -m venv .venv && .venv/bin/pip install -r requirements.txt`, then run commands as `.venv/bin/python ...`.
 
 Then add your own `resume.md` in the project root (markdown resume — it is gitignored and never leaves your machine).
 
-Optionally edit `config.json` to change where the agent searches: `job_boards` is the list of sites to query (one search each), and `reddit_groups` are groups of subreddits (one grouped search each, with optional `extra_terms` added to the query). The defaults cover LinkedIn, Indeed, Wellfound, Glassdoor, JobStreet, OnlineJobs.ph, and a set of profession-neutral hiring subreddits — if your field has dedicated boards or subreddits (e.g. Dribbble for designers, r/VirtualAssistant for VAs), add them here.
+Optionally edit `config.json` to change where the agent searches: `job_boards` is the list of sites to query (one search each), and `reddit_groups` are groups of subreddits (one grouped search each, with optional `extra_terms` added to the query). The defaults cover LinkedIn, Indeed, Wellfound, Glassdoor, RemoteOK, We Work Remotely, and a set of profession-neutral hiring subreddits — all globally remote-first, no region-specific boards baked in. If your field or region has dedicated boards or subreddits (e.g. Dribbble for designers, JobStreet/OnlineJobs.ph for Southeast Asia, r/VirtualAssistant for VAs), add them here. Note that `job_boards` are queried every run regardless of the dashboard's location preferences — a board tied to a specific region will keep surfacing results from that region no matter what you type in Search Setup, since the preferences only change the query wording, not which sites get searched.
 
 ## Run
 
@@ -71,13 +86,13 @@ pytest
 ## Project structure
 
 ```
-agent.py          # 4-step pipeline (search config → scrape → analyze → cover letters)
+agent.py          # pipeline: find roles → build queries → scrape → analyze → cover letters
 config.json       # search sources: job boards + Reddit subreddit groups
-server.py         # FastAPI: /api/jobs, /api/status, /api/cover-letter, /api/run (SSE)
-ui/index.html     # single-file dashboard
+server.py         # FastAPI: /api/jobs, /api/status, /api/cover-letter, /api/resume-roles, /api/run (SSE)
+ui/index.html     # single-file dashboard (step flow, chips, list/grid view, mini-game)
 prompts/          # Claude prompt files for each AI step
 CLAUDE.md         # agent context (target roles, preferences, output contract)
-test_pipeline.py  # pipeline unit tests (Claude/Firecrawl mocked)
+test_pipeline.py  # pipeline unit tests (Claude/Firecrawl/Exa mocked)
 test_server.py    # API tests
 ```
 
